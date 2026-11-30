@@ -11,7 +11,9 @@ Usage:
     python run_concept_experiment.py --merge               # write results.pkl
 """
 import argparse
+import os
 import gzip
+import json
 import pickle
 import random
 import time
@@ -21,7 +23,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from scripts.run_cbm import load_test_records, CBM
+from scripts.run_cbm import load_test_records, load_image, CBM
 from scripts.concept_experiment import explain_all_concepts
 
 # `concept`, `independent` and `sequential` all use ConceptModel__Seed1 for their
@@ -51,20 +53,56 @@ def save(path, obj):
     tmp.replace(path)                            # atomic: no half-written files
 
 
+CLASS_MODELS = ["independent", "sequential", "joint", "joint_sigmoid"]   # models with a class head
+
+
+@torch.no_grad()
+def correct_ids(name, records, device, cache_dir, batch_size=64):
+    """Ids of the images this model classifies correctly (cached as correct_<name>.json)."""
+    cache = Path(cache_dir) / f"correct_{name}.json"
+    if cache.exists():
+        return set(json.loads(cache.read_text()))
+    cbm = CBM(name, device=device)
+    ids = []
+    for s in range(0, len(records), batch_size):
+        batch = records[s:s + batch_size]
+        x = torch.stack([load_image(r) for r in batch]).to(device)
+        pred = cbm.class_logits(x).argmax(1).cpu().numpy()
+        ids += [str(r["id"]) for r, p in zip(batch, pred) if p == r["class_label"]]
+        print(f"[correct-only] {name}: {s + len(batch)}/{len(records)}", flush=True)
+    del cbm
+    if device == "cuda":
+        torch.cuda.empty_cache()
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps(ids))
+    return set(ids)
+
+
 def run(args):  # one file per (model, image); finished files are skipped
     device = "cuda" if torch.cuda.is_available() else "cpu"
     out_dir = Path(args.out_dir)
 
-    records = load_test_records()
+    records = list(load_test_records())
+    if args.correct_only:
+        # keep only images classified correctly by ALL the chosen models, so every
+        # model's explanations cover the same images
+        keep = set.intersection(*[correct_ids(n, records, device, out_dir)
+                                  for n in args.correct_models])
+        records = [r for r in records if str(r["id"]) in keep]
+        print(f"{len(records)} images correctly classified by {args.correct_models}")
     # CUB test records are usually ordered by class, so take a seeded random sample,
     # not the first N (which would cover only a few species).
     if args.n_images:
         records = random.Random(0).sample(list(records), args.n_images)
 
     n_inactive = None if args.n_inactive < 0 else args.n_inactive   # -1 = all inactive
+    # split the images across parallel workers (e.g. Kubernetes Indexed Job pods)
+    records = records[args.shard::args.num_shards]
+    print(f"shard {args.shard}/{args.num_shards}: {len(records)} images")
+
     config = dict(seeds=SEEDS, iters=args.iters, search_limit=args.search_limit,
                   batch_size=args.batch_size, n_inactive=n_inactive,
-                  inactive_mode=args.inactive_mode, margin=args.margin)
+                  inactive_mode=args.inactive_mode,margin=args.margin)
 
     for model_name in args.models:
         cbm = CBM(model_name, device=device)
@@ -81,6 +119,7 @@ def run(args):  # one file per (model, image); finished files are skipped
                     margin=args.margin,
                     iters=args.iters, search_limit=args.search_limit,
                     batch_size=args.batch_size,
+                    minimal=args.minimal
                 )
                 results = out["concepts"]
             except Exception:
@@ -133,8 +172,21 @@ if __name__ == "__main__":
                    default="near_threshold")
     p.add_argument("--margin", type=float, default=1.0,
                    help="near_threshold: logits below the current value to place the threshold")
+    p.add_argument("--num-shards", type=int, default=1,
+                   help="total number of parallel workers")
+    p.add_argument("--shard", type=int,
+                   default=int(os.environ.get("JOB_COMPLETION_INDEX", 0)),
+                   help="this worker's index (defaults to $JOB_COMPLETION_INDEX)")
+    p.add_argument("--correct-only", action="store_true",
+                   help="only use images the class models classify correctly")
+    p.add_argument("--correct-models", nargs="+", default=CLASS_MODELS,
+                   choices=CLASS_MODELS,
+                   help="models that must all classify the image correctly (default: all four)")
     p.add_argument("--merge", action="store_true",
                    help="combine per-image files into results.pkl and exit")
+    p.add_argument("--minimal",action="minimal_set",
+                   help="only uses the minimal active concepts needed",
+                   default=True)
     args = p.parse_args()
 
     if args.merge:

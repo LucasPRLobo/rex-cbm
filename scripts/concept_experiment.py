@@ -16,7 +16,7 @@ from rex_xai.lib import ReX
 from rex_xai.responsibility.prediction import Prediction
 
 from scripts.run_cbm import CBM, ConceptView, load_image, image_path, load_test_records
-from .frozen_concept import FrozenClassView
+from .frozen_concept import FrozenClassView,minimal_concept_set
 
 MODEL_SHAPE = ("N", 3, 299, 299)
 
@@ -237,7 +237,7 @@ def _explain_one(cbm, k, record, device, seeds, p, view, expect_cls, expect_conf
 
 def explain_all_concepts(cbm, record, device="cuda", seeds=(10, 50, 100),
                          n_inactive=10, inactive_mode="near_threshold", margin=1.0,
-                         concepts=None, **rex_kwargs):
+                         concepts=None, minimal = True,**rex_kwargs):
     """Explain every active concept, plus the inactive ones closest to firing.
 
     Active concepts (p > 0.5): ReX explains why the concept is ON.
@@ -256,7 +256,11 @@ def explain_all_concepts(cbm, record, device="cuda", seeds=(10, 50, 100),
     """
     _, probs = active_concepts(cbm, record, device)        # one forward pass
     order = np.argsort(-probs)
-    active = [int(k) for k in np.flatnonzero(probs > 0.5)]
+    if minimal:
+        active = minimal_concept_set(cbm,record,device)["minimal"]
+    else:
+        active = [int(k) for k in np.flatnonzero(probs > 0.5)]
+    
     inactive = [int(k) for k in order if probs[k] <= 0.5]  # closest to firing first
 
     if concepts is not None:
@@ -302,3 +306,7 @@ def explain_all_active(cbm, record, device="cuda", concepts=None,
     out = explain_all_concepts(cbm, record, device, seeds=seeds, n_inactive=0,
                                concepts=concepts, **rex_kwargs)
     return out["concepts"]
+
+
+if __name__ == "__main__":
+    
