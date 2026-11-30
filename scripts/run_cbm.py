@@ -15,8 +15,9 @@ import numpy as np
 import torch
 import torchvision.transforms as transforms
 from PIL import Image
-
-ROOT = Path("D:\\XAI")
+import os
+print(os.environ.get("XAI_ROOT"))
+ROOT = Path(str(os.environ.get("XAI_ROOT")))
 DATA = ROOT
 sys.path.insert(0, str(ROOT / "ConceptBottleneck"))  # checkpoints unpickle classes from CUB.template_model
 

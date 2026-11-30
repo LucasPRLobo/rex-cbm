@@ -24,7 +24,7 @@ notebooks/, outputs/       NOT in git (local only for now)
 
 1. Environment (we use a conda env called `rex`, Python 3.13):
    ```bash
-   conda create -n rex python=3.13
+   conda create -n rex python=3.10
    conda activate rex
    pip install -r requirements.txt
    ```
