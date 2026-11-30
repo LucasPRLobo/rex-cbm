@@ -3,7 +3,7 @@ import torch
 import numpy as np
 import torch
 import torch.nn.functional as F
-from scripts.run_cbm import load_image
+from run_cbm import load_image
 
 def head_from_concepts(cbm, c):          # c: (N, 112) concept logits
     if cbm.name == "independent":   return cbm.net["head"](torch.sigmoid(c))
