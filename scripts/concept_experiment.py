@@ -376,9 +376,18 @@ def _to_numpy_mask(mask):
         return mask.detach().cpu().numpy().astype(bool)
     return np.asarray(mask, dtype=bool)
 
+
+def process_image(img):
+    if isinstance(img, torch.Tensor):
+        img = img.detach().cpu().numpy()
+    if img.ndim == 3 and img.shape[0] in (1, 3):
+        img = np.transpose(img, (1, 2, 0))   # (3,299,299) -> (299,299,3)
+    return img
+
 def plot_img_and_seg(img, bird, mask_label="Bird mask", save_path=None):
     fig, axes = plt.subplots(1, 3, figsize=(12, 4))
 
+    img = process_image(img)
     # Cropped image
     axes[0].imshow(img)
 
@@ -411,8 +420,8 @@ if __name__ == "__main__":
 
     cropped_img = load_image(record)
 
-    plot_img_and_seg(cropped_img,minimal_mask,save_path="minimal_mask.png")
-    plot_img_and_seg(cropped_img,normal_mask,save_path="normal_mask.png")
+    plot_img_and_seg(cropped_img,minimal_mask,save_path="./minimal_mask.png")
+    plot_img_and_seg(cropped_img,normal_mask,save_path="./normal_mask.png")
 
     import pickle
     def save_object(obj, filename):
