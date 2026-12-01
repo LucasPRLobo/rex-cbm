@@ -16,7 +16,7 @@ from rex_xai.lib import ReX
 from rex_xai.responsibility.prediction import Prediction
 
 from scripts.run_cbm import CBM, ConceptView, load_image, image_path, load_test_records
-from frozen_concept import FrozenClassView,minimal_concept_set
+from scripts.frozen_concept import FrozenClassView,minimal_concept_set
 import matplotlib.pyplot as plt
 
 MODEL_SHAPE = ("N", 3, 299, 299)
