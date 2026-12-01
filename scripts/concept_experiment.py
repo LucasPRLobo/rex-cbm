@@ -259,8 +259,11 @@ def explain_all_concepts(cbm, record, device="cuda", seeds=(10, 50, 100),
     order = np.argsort(-probs)
     if minimal:
         active = minimal_concept_set(cbm,record,device)["minimal"]
+        print("minimal active concepts", active)
+        
     else:
         active = [int(k) for k in np.flatnonzero(probs > 0.5)]
+        print("all active concepts",active)
     
     inactive = [int(k) for k in order if probs[k] <= 0.5]  # closest to firing first
 
