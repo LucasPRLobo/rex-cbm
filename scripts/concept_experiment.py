@@ -419,6 +419,101 @@ def plot_img_and_seg(img, bird, mask_label="Unified mask", save_path=None):
         fig.savefig(save_path, dpi=150, bbox_inches="tight")
     plt.show()
 
+import matplotlib.patches as mpatches
+
+def plot_concept_masks(
+    img,
+    results_dict,
+    concept_names=None,
+    use_consensus=True,
+    alpha=0.5,
+    save_path=None,
+):
+    """Plot each explained concept's mask in a distinct color on the image.
+
+    Args:
+        img: Tensor or array image (passed through `process_image`).
+        results_dict: Output dict from `explain_all_active` or `explain_all_concepts`.
+        concept_names: Optional list/dict mapping concept index `k` -> readable name.
+        use_consensus: If True, uses binary `consensus` mask; if False, uses continuous `freq`.
+        alpha: Overlay opacity (0 to 1).
+        save_path: Optional file path to save the figure.
+    """
+    concepts = results_dict.get("concepts", {})
+    if not concepts:
+        print("No explained concepts found in results_dict.")
+        return
+
+    img_np = process_image(img)
+    H, W = img_np.shape[:2]
+
+    # Sort concepts by predicted probability (highest first)
+    sorted_items = sorted(concepts.items(), key=lambda x: x[1]["prob"], reverse=True)
+    n_concepts = len(sorted_items)
+
+    # Pick a high-contrast categorical colormap
+    cmap = plt.get_cmap("tab10" if n_concepts <= 10 else "tab20")
+    colors = [cmap(i % cmap.N)[:3] for i in range(n_concepts)]
+
+    # Accumulate RGB colors and count overlaps so multi-concept pixels blend evenly
+    color_accum = np.zeros((H, W, 3), dtype=np.float32)
+    weight_accum = np.zeros((H, W, 1), dtype=np.float32)
+    legend_handles = []
+
+    for idx, (k, data) in enumerate(sorted_items):
+        rgb = np.array(colors[idx], dtype=np.float32)
+        mask = (
+            data["consensus"].astype(np.float32)
+            if use_consensus
+            else data["freq"].astype(np.float32)
+        )
+
+        color_accum += mask[..., None] * rgb
+        weight_accum += mask[..., None]
+
+        name = concept_names[k] if concept_names is not None else f"Concept {k}"
+        label = f"{name} (p={data['prob']:.2f}, area={data['consensus_area']:.1%})"
+        legend_handles.append(mpatches.Patch(color=rgb, label=label))
+
+    # Average colors where multiple concept masks overlap
+    active_pixels = weight_accum[..., 0] > 0
+    overlay_rgb = np.zeros_like(color_accum)
+    overlay_rgb[active_pixels] = (
+        color_accum[active_pixels] / weight_accum[active_pixels]
+    )
+
+    # Alpha-blend onto the base image only where at least one concept is active
+    blended = img_np.copy()
+    mask_alpha = (
+        np.clip(weight_accum[..., 0], 0.0, 1.0) * alpha
+        if not use_consensus
+        else active_pixels.astype(np.float32) * alpha
+    )
+    blended = blended * (1.0 - mask_alpha[..., None]) + overlay_rgb * mask_alpha[..., None]
+
+    # Plot side-by-side: original image, color-coded concepts, and legend
+    fig, axes = plt.subplots(1, 2, figsize=(11, 5))
+    axes[0].imshow(img_np)
+    axes[0].set_title("Input Image")
+    axes[0].axis("off")
+
+    axes[1].imshow(np.clip(blended, 0.0, 1.0))
+    axes[1].set_title(f"Per-Concept Masks ({n_concepts} concepts)")
+    axes[1].axis("off")
+
+    axes[1].legend(
+        handles=legend_handles,
+        loc="center left",
+        bbox_to_anchor=(1.02, 0.5),
+        frameon=True,
+        fontsize=9,
+    )
+
+    plt.tight_layout()
+    if save_path is not None:
+        fig.savefig(save_path, dpi=150, bbox_inches="tight")
+    plt.show()
+
 if __name__ == "__main__":
     cbm,device,record = test_one()
     
@@ -432,6 +527,9 @@ if __name__ == "__main__":
 
     plot_img_and_seg(cropped_img,minimal_mask,save_path="./minimal_mask.png")
     plot_img_and_seg(cropped_img,normal_mask,save_path="./normal_mask.png")
+
+    plot_concept_masks(cropped_img,minimal_out,save_path="./concept_minimal_mask.png")
+    plot_concept_masks(cropped_img,normal_out,save_path="./concept_normal_mask.png")
 
     import pickle
     def save_object(obj, filename):
