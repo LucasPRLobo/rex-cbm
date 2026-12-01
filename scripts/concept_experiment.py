@@ -381,25 +381,32 @@ def process_image(img):
     if isinstance(img, torch.Tensor):
         img = img.detach().cpu().numpy()
     if img.ndim == 3 and img.shape[0] in (1, 3):
-        img = np.transpose(img, (1, 2, 0))   # (3,299,299) -> (299,299,3)
-    return img
+        img = np.transpose(img, (1, 2, 0))   # (3, 299, 299) -> (299, 299, 3)
+    
+    # Undo Normalize(mean=[0.5, 0.5, 0.5], std=[2, 2, 2]) -> back to [0, 1]
+    if img.min() < 0 or img.max() <= 0.3:
+        img = img * 2.0 + 0.5
+        
+    return np.clip(img, 0.0, 1.0)
 
-def plot_img_and_seg(img, bird, mask_label="Bird mask", save_path=None):
+def plot_img_and_seg(img, bird, mask_label="Unified mask", save_path=None):
     fig, axes = plt.subplots(1, 3, figsize=(12, 4))
 
     img = process_image(img)
-    # Cropped image
+    bird_np = _to_numpy_mask(bird)
+
+    # 1. Cropped image
     axes[0].imshow(img)
 
-    # Binary mask
-    bird_np = _to_numpy_mask(bird)
-    axes[1].imshow(bird_np, cmap="gray")
+    # 2. Binary mask (explicitly set vmin/vmax in case mask is all False or all True)
+    axes[1].imshow(bird_np, cmap="gray", vmin=0, vmax=1)
 
-    # Cropped image with mask on top
+    # 3. Cropped image with transparent-background mask overlay
     axes[2].imshow(img)
-    axes[2].imshow(bird_np, alpha=0.4, cmap="Reds")
+    masked_overlay = np.ma.masked_where(~bird_np, bird_np)
+    axes[2].imshow(masked_overlay, alpha=0.5, cmap="autumn", vmin=0, vmax=1)
 
-    titles = ["Image", f"{mask_label} ({bird_np.mean():.0%} of image)", "Overlay"]
+    titles = ["Image", f"{mask_label} ({bird_np.mean():.1%} of image)", "Overlay"]
     for axis, title in zip(axes, titles):
         axis.set_title(title)
         axis.axis("off")
