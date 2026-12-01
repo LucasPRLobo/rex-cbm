@@ -16,7 +16,8 @@ from rex_xai.lib import ReX
 from rex_xai.responsibility.prediction import Prediction
 
 from scripts.run_cbm import CBM, ConceptView, load_image, image_path, load_test_records
-from .frozen_concept import FrozenClassView,minimal_concept_set
+from frozen_concept import FrozenClassView,minimal_concept_set
+import matplotlib.pyplot as plt
 
 MODEL_SHAPE = ("N", 3, 299, 299)
 
@@ -301,12 +302,125 @@ def explain_all_concepts(cbm, record, device="cuda", seeds=(10, 50, 100),
 
 
 def explain_all_active(cbm, record, device="cuda", concepts=None,
-                       seeds=(10, 50, 100), **rex_kwargs):
+                       seeds=(10, 50, 100), minimal=True,**rex_kwargs):
     """Active concepts only (kept for backwards compatibility)."""
     out = explain_all_concepts(cbm, record, device, seeds=seeds, n_inactive=0,
-                               concepts=concepts, **rex_kwargs)
-    return out["concepts"]
+                               concepts=concepts, minimal=minimal,**rex_kwargs)
+    return out
 
+
+def test_one():
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    records = load_test_records()
+    record = records[0]
+    cbm = CBM("independent",device)
+    return cbm, device,record
+
+
+def aggregate_concept_masks(results_dict, method="union", threshold=0.5, weight_by_prob=False):
+    """Aggregate per-concept masks into a single unified mask.
+
+    Args:
+        results_dict: Output from `explain_all_concepts` or `explain_all_active`.
+        method:
+            - "union": Pixel is True if ANY concept's consensus mask includes it.
+            - "intersection": Pixel is True if ALL concepts' consensus masks include it.
+            - "vote": Pixel is True if the fraction of concepts selecting it >= `threshold`.
+        threshold: Fraction of concepts required when `method="vote"`.
+        weight_by_prob: If True (with `method="vote"`), weights each concept by its
+                        predicted probability `p` instead of equal weighting.
+    """
+    concepts = results_dict.get("concepts", {})
+    if not concepts:
+        return None
+
+    # Stack (K, H, W) boolean consensus masks and (K, H, W) continuous maps
+    consensus_stack = np.stack([c["consensus"] for c in concepts.values()], axis=0)
+    freq_stack = np.stack([c["freq"] for c in concepts.values()], axis=0)
+    resp_stack = np.stack([c["responsibility"] for c in concepts.values()], axis=0)
+
+    if weight_by_prob:
+        weights = np.array([c["prob"] for c in concepts.values()], dtype=np.float32)
+        weights = weights / (weights.sum() + 1e-8)
+        w_view = weights[:, None, None]
+        concept_freq = (consensus_stack * w_view).sum(axis=0)
+        mean_seed_freq = (freq_stack * w_view).sum(axis=0)
+        mean_resp = (resp_stack * w_view).sum(axis=0)
+    else:
+        concept_freq = consensus_stack.mean(axis=0)
+        mean_seed_freq = freq_stack.mean(axis=0)
+        mean_resp = resp_stack.mean(axis=0)
+
+    if method == "union":
+        unified_mask = consensus_stack.any(axis=0)
+    elif method == "intersection":
+        unified_mask = consensus_stack.all(axis=0)
+    elif method == "vote":
+        unified_mask = concept_freq >= threshold
+    else:
+        raise ValueError(f"Unknown aggregation method: {method}")
+
+    return {
+        "unified_mask": unified_mask,          # (H, W) bool array
+        "concept_freq": concept_freq,          # (H, W) float: share of concepts picking each pixel
+        "mean_seed_freq": mean_seed_freq,      # (H, W) float: mean seed frequency across concepts
+        "mean_responsibility": mean_resp,      # (H, W) float: aggregated ReX responsibility map
+        "unified_area": float(unified_mask.mean()),
+        "n_concepts": len(concepts),
+        "method": method,
+    }
+
+def _to_numpy_mask(mask):
+    """Helper to convert a torch.Tensor or np.ndarray mask to a 2D bool NumPy array."""
+    if isinstance(mask, torch.Tensor):
+        return mask.detach().cpu().numpy().astype(bool)
+    return np.asarray(mask, dtype=bool)
+
+def plot_img_and_seg(img, bird, mask_label="Bird mask", save_path=None):
+    fig, axes = plt.subplots(1, 3, figsize=(12, 4))
+
+    # Cropped image
+    axes[0].imshow(img)
+
+    # Binary mask
+    bird_np = _to_numpy_mask(bird)
+    axes[1].imshow(bird_np, cmap="gray")
+
+    # Cropped image with mask on top
+    axes[2].imshow(img)
+    axes[2].imshow(bird_np, alpha=0.4, cmap="Reds")
+
+    titles = ["Image", f"{mask_label} ({bird_np.mean():.0%} of image)", "Overlay"]
+    for axis, title in zip(axes, titles):
+        axis.set_title(title)
+        axis.axis("off")
+
+    plt.tight_layout()
+    if save_path is not None:
+        fig.savefig(save_path, dpi=150, bbox_inches="tight")
+    plt.show()
 
 if __name__ == "__main__":
+    cbm,device,record = test_one()
     
+    minimal_out = explain_all_active(cbm,record,device,minimal=True)
+    normal_out = explain_all_active(cbm,record,device,minimal=False)
+
+    minimal_mask = aggregate_concept_masks(minimal_out)["unified_mask"]
+    normal_mask = aggregate_concept_masks(normal_out)["unified_mask"]
+
+    cropped_img = load_image(record)
+
+    plot_img_and_seg(cropped_img,minimal_mask,save_path="minimal_mask.png")
+    plot_img_and_seg(cropped_img,normal_mask,save_path="normal_mask.png")
+
+    import pickle
+    def save_object(obj, filename):
+        with open(filename, 'wb') as outp:  # Overwrites any existing file.
+            pickle.dump(obj, outp, pickle.HIGHEST_PROTOCOL)
+
+    # sample usage
+    save_object(minimal_out, './minimal_output.pkl')
+    save_object(normal_out, './normal_output.pkl')
+
+
