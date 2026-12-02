@@ -102,7 +102,8 @@ def run(args):  # one file per (model, image); finished files are skipped
 
     config = dict(seeds=SEEDS, iters=args.iters, search_limit=args.search_limit,
                   batch_size=args.batch_size, n_inactive=n_inactive,
-                  inactive_mode=args.inactive_mode,margin=args.margin)
+                  inactive_mode=args.inactive_mode,margin=args.margin,
+                  minimal=args.minimal)
 
     for model_name in args.models:
         cbm = CBM(model_name, device=device)
@@ -184,9 +185,9 @@ if __name__ == "__main__":
                    help="models that must all classify the image correctly (default: all four)")
     p.add_argument("--merge", action="store_true",
                    help="combine per-image files into results.pkl and exit")
-    p.add_argument("--minimal",action="minimal_set",
-                   help="only uses the minimal active concepts needed",
-                   default=True)
+    p.add_argument("--minimal", action="store_true",
+                   help="explain only the minimal sufficient active concepts "
+                        "(needs models with a class head, so not 'concept')")
     args = p.parse_args()
 
     if args.merge:
