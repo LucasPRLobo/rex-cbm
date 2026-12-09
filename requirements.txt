@@ -2,8 +2,9 @@
 # https://pytorch.org/get-started/locally/
 torch>=2.5
 torchvision>=0.20
-rex-xai==0.4.1
+rex-xai @ git+https://github.com/ReX-XAI/ReX.git@be1445f
 numpy<2
 pandas
 matplotlib
 pillow
+captum
