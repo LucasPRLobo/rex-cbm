@@ -98,7 +98,8 @@ def main():
         chk = MaskSufficiencyCheck(cbm, records[res["id"]], device)
         rows = chk.check_all(res, args.min_votes)
         for r in rows:
-            print(f"{res['id']} concept {names[res["concept"]]:3d}  area={r['area']:5.1%}  "
+            concept_name = names[r["concept"]]
+            print(f"{res['id']} concept= {concept_name}  area={r['area']:5.1%}  "
                   f"p_full={r['p_full']:.2f}  p_keep={r['p_keep']:.2f}  "
                   f"still_on={r['still_on']!s:5}  shifted_on={r['shifted_still_on']:.2f}")
         kept += sum(r["still_on"] for r in rows)
